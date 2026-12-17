@@ -1,0 +1,6 @@
+# ---- 临时文件 ----
+/.tmp/
+
+# ---- 依赖与构建缓存 ----
+/node_modules/
+*.tsbuildinfo

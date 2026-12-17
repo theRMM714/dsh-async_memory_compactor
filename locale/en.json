@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Async memory compaction",
+    "description": "Async context compaction for DSH 0.3.x with extra model requests. All shipped standard, chat, ptc, minimal, and cordis presets contain a selector: coveredPresets (default standard, ptc, cordis) chooses which use this plugin's async backend, and unselected presets keep the built-in compactor. The host compactor always uses this plugin. It triggers at the configured pressure threshold, on context-window overflow, before a model switch, and through /compact when available. A hidden child session receives the copied conversation prefix, system prompt, preset, and tool schemas and sends them to the current model provider, adding token cost; it cannot execute real tools. Only a validated summary and selected tool-call excerpts enter the main checkpoint, at the next model-call boundary after they are ready. Configure it in Settings → Async memory compaction, or on the async-memory-compactor host row shared by preset providers. debugPersistFork persists the child's full inherited log, hidden from lists and not deletable in the current UI. Remove the whole bundle to restore the built-in compactor; disabling only the host row does not."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "异步记忆压缩",
+    "description": "在 DSH 0.3.x 上提供异步上下文压缩，每次压缩会增加模型请求。随 DSH 发布的 standard、chat、ptc、minimal、cordis preset 都包含 selector：coveredPresets（默认 standard、ptc、cordis）决定哪些 preset 使用本插件的异步后端，未选中的保留内置压缩器；Host 压缩器始终使用本插件。达到配置阈值、上下文溢出、模型切换前以及命令可用时由 /compact 触发。隐藏子会话会接收复制的对话前缀、system prompt、preset 和工具 schema 并发给当前模型服务商，产生 token 费用；它不能执行真实工具。只有校验通过的摘要和选中的工具调用摘录会在就绪后的下一个模型调用边界进入主会话 checkpoint。可在「设置 → 异步记忆压缩」中实时配置，或编辑 preset provider 共用的 async-memory-compactor Host 行；debugPersistFork 会把子会话完整继承日志落盘，该子会话在列表隐藏且当前 UI 无法删除。移除整个 bundle 可恢复内置压缩器；仅停用 Host 行不会。"
+  }
+}
