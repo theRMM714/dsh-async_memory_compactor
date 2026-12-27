@@ -1073,7 +1073,7 @@ function CompactionSettings({ form, t, remote }) {
     ] })
   ] });
 }
-var inject = ["slots", "locale", "configForms", "remote", "remote.agentPresets"];
+var inject = ["slots", "locale", "configForms", "remote", "remote:agentPresets"];
 function apply(ctx) {
   const t = ctx.locale.bind(SETTINGS_NS);
   const remote = ctx.remote.agentPresets;

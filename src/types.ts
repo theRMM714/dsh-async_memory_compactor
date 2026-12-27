@@ -1,4 +1,6 @@
-declare module '@deepseek-ai/dsh-llm' {
+import type {} from '@deepseek-ai/dsh-llm/types'
+
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'async-memory-compactor': {
       kind: 'async-memory-compactor'

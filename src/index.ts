@@ -16,7 +16,7 @@ import type {
 } from '@deepseek-ai/dsh-compaction'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { EpochHeader, Session, SessionId } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-workspace'
+import type { SessionStopRequest } from '@deepseek-ai/dsh-workspace'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
@@ -159,8 +159,12 @@ export default class AsyncMemoryCompactor extends CompactionEngine {
       return next()
     })
 
-    this.ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
-      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
+    this.ctx.on('agent/request-finish', async ({ agent, reason, signal }, next) => {
+      const overflowed = (reason.kind === 'error' || reason.kind === 'aborted')
+        && reason.failure.code === CONTEXT_WINDOW_EXCEEDED_CODE
+      if (!overflowed || signal.aborted) {
+        return next()
+      }
       if (!this.isEligible(agent.session)) return next()
       if (this.hasPresetCompaction(agent)) return next()
       const retries = this.overflowRetries.get(agent) ?? 0
@@ -188,14 +192,25 @@ export default class AsyncMemoryCompactor extends CompactionEngine {
       }
     })
 
-    const cancelForArchivedSession = ({ sessionId }: { readonly sessionId: SessionId }): void => {
-      const job = this.jobsByParent.get(sessionId)
-      if (job !== undefined) {
-        void this.discardJob(job, 'session archived or stopped')
+    const cancelForSessions = async (
+      sessionIds: readonly SessionId[],
+      reason: string,
+    ): Promise<void> => {
+      const jobs = new Set<MemoryJob>()
+      for (const sessionId of sessionIds) {
+        const parentJob = this.jobsByParent.get(sessionId)
+        if (parentJob !== undefined) jobs.add(parentJob)
+        const childJob = this.jobsByChild.get(sessionId)
+        if (childJob !== undefined) jobs.add(childJob)
       }
+      await Promise.all([...jobs].map(job => this.discardJob(job, reason)))
     }
-    this.ctx.on('workspace/session-stop', cancelForArchivedSession)
-    this.ctx.on('workspace/session-archived', cancelForArchivedSession)
+    this.ctx.on('workspace/session-stop', async ({ sessionIds }: SessionStopRequest) => {
+      await cancelForSessions(sessionIds, 'session stopped')
+    })
+    this.ctx.on('workspace/session-archived', ({ sessionId }) => {
+      void cancelForSessions([sessionId], 'session archived')
+    })
 
     this.ctx.on('session/event', (session, event) => {
       if (event.type !== 'assistant/message') return

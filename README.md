@@ -1,6 +1,6 @@
 # dsh-async-memory-compactor
 
-Asynchronous context compaction for DSH 0.3.x (`engines.dsh: ^0.3.0-rc.3`). A hidden child session summarizes older history while the main session keeps running; the checkpoint is installed at the next model-call boundary after it is ready.
+Asynchronous context compaction for DSH 0.4.x (`engines.dsh: ^0.4.0-rc.1`). A hidden child session summarizes older history while the main session keeps running; the checkpoint is installed at the next model-call boundary after it is ready.
 
 ## English summary
 
@@ -9,7 +9,7 @@ Asynchronous context compaction for DSH 0.3.x (`engines.dsh: ^0.3.0-rc.3`). A hi
 - Only a validated summary plus selected tool-call excerpts enter the main checkpoint. Child sessions cannot execute tools. `debugPersistFork` persists the full inherited child log; debug children are hidden from lists and have no delete affordance in DSH.
 - Configure the host row `async-memory-compactor` in the profile patch; preset-scoped instances read the same settings. Remove the whole bundle, not just the host row, to restore the shipped compactor.
 - The fields, including the covered-preset selection, are editable in **Settings → Async memory compaction**. Saving applies live without restarting the plugin.
-- `engines.dsh` accepts compatible DSH 0.3 updates. The preset overrides are still copies of the shipped preset declarations, so regenerate them when DSH changes its shipped plugin lists. Existing agents retain their preset revision; restart DSH before verifying a changed composition in a new session.
+- `engines.dsh` accepts compatible DSH 0.4 updates. The preset overrides are still copies of the shipped preset declarations, so regenerate them when DSH changes its shipped plugin lists. Existing agents retain their preset revision; restart DSH before verifying a changed composition in a new session.
 - Development: `pnpm install`, `pnpm build`, `pnpm test`, and `pnpm generate:presets -- <path-to-@deepseek-ai/dsh-web-app>`.
 - Install: in DSH open **Plugins → Add plugin** and enter `https://github.com/theRMM714/dsh-async_memory_compactor`. The built `dist/` is committed, so the Git install needs no build step.
 
@@ -25,7 +25,7 @@ The detailed current instructions below are in Chinese, like the repository's de
 
 当 agent 已有 preset-owned compactor 时，Host 实例自动退让，由该 preset 的提供者负责这个 agent，避免双重自动压缩。
 
-DSH 版本声明为 `^0.3.0-rc.3`，接受同一 0.3 系列后续兼容版本，不再因为只升级了 rc 版本就拒绝加载。preset 覆盖仍是 shipped 声明的静态副本；DSH 改动预设插件清单时需要用 `pnpm generate:presets -- <path-to-@deepseek-ai/dsh-web-app>` 重新生成这些行。Windows 桌面版的 `app.asar` 路径需由 Electron 的 Node（`ELECTRON_RUN_AS_NODE=1`）读取。涉及 preset 子插件的变更可能需要按插件管理器提示重启 DSH；现有 agent 保持旧 preset revision，重启后的会话才使用新组合。若在 Web 编辑器里修改这些 preset，用户层覆盖会优先于本 bundle；编辑后的声明若不再保留本插件的 selector，该 preset 就不在可覆盖列表中。
+DSH 版本声明为 `^0.4.0-rc.1`，接受兼容的 0.4 系列版本。preset 覆盖以 DSH 0.4.0-rc.1 的 shipped 声明为基线生成；DSH 改动预设插件清单时需要用 `pnpm generate:presets -- <path-to-@deepseek-ai/dsh-web-app>` 重新生成这些行。Windows 桌面版的 `app.asar` 路径需由 Electron 的 Node（`ELECTRON_RUN_AS_NODE=1`）读取。涉及 preset 子插件的变更可能需要按插件管理器提示重启 DSH；现有 agent 保持旧 preset revision，重启后的会话才使用新组合。若在 Web 编辑器里修改这些 preset，用户层覆盖会优先于本 bundle；编辑后的声明若不再保留本插件的 selector，该 preset 就不在可覆盖列表中。
 
 请启用或移除**整个 bundle**：只停用 Host 的 `async-memory-compactor` 行不会恢复内置压缩器；接入 selector 的 preset 仍在，并会回退到默认覆盖，没有 preset 的 profile 还会失去 Host 压缩服务。
 
@@ -60,7 +60,7 @@ pnpm build
 pnpm test
 ```
 
-`pnpm build` 同时构建 TypeScript Host/router 与设置页 Client bundle（`dist/client.js`）；`pnpm typecheck` 检查 Host 与 Client。`pnpm test` 还覆盖 preset selector 的异步/原生切换（含 volatile 配置变更后实时替换提供者）、覆盖预设列表模型、提交协议、内存模式、后台压缩、溢出恢复、模型切换、保留工具调用、子会话 guard、调试落盘和 preset-scoped（真实 group isolation）压缩。构建后在 DSH 的**插件**页添加本目录作为本地 bundle，并启用整个 bundle。安装与构建依赖只用于开发，宿主侧插件没有运行时 npm 依赖。
+`pnpm build` 同时构建 TypeScript Host/router 与设置页 Client bundle（`dist/client.js`）；`pnpm typecheck` 检查 Host 与 Client。`pnpm test` 还覆盖 preset selector 的异步/原生切换（含 volatile 配置变更后实时替换提供者）、覆盖预设列表模型、提交协议、内存模式、后台压缩、溢出恢复、模型切换、保留工具调用、子会话 guard、调试落盘、会话停止清理和 preset-scoped（真实 group isolation）压缩。构建后在 DSH 的**插件**页添加本目录作为本地 bundle，并启用整个 bundle。安装与构建依赖只用于开发，宿主侧插件没有运行时 npm 依赖。
 
 ## 行为与时序
 
@@ -69,7 +69,7 @@ pnpm test
 - 子会话的真实工具调用由 `guard` 拒绝，只能按协议在最终回复中提交摘要和要保留的工具调用。`turn-stopping` 负责校验、预算与 steering 纠正。
 - 摘要要求使用 Markdown 分节、短段落和列表；超过 600 字符且没有任何换行的单段摘要会被拒绝并进入纠正流程。DSH 的压缩预览读取 `compaction/summary.summary`，所以它同时包含一个 `## Retained tool calls` 附录（没有保留项时显示 `None.`），用于在上下文预览里核对该会话实际保留了哪些工具调用。
 - 自动压缩结果就绪后，在下一次 `agent/pre-step` 的旧前缀上提交；尚未就绪时主会话继续使用旧上下文。因此不保证压缩在下一次模型调用前一定完成。
-- `/compact`（在命令行可用时）走同一条子会话路径，需要 agent 空闲并等待结果；已有进行中的压缩任务时返回 busy。
+- `/compact`（在命令行可用时）走同一条子会话路径，需要 agent 空闲并等待结果；它在工具配对平衡的范围内替换完整可压缩前缀，已有进行中的压缩任务时返回 busy。
 - `debugPersistFork=false` 使用内存子会话，提交或放弃后释放；`true` 会把带完整继承前缀、模型输出和失败尝试的子会话写入会话存储。调试子会话在会话列表隐藏，当前没有删除入口。
 
 每次触发都会增加一次或多次同模型请求，产生 token 费用；子会话会把被压缩前缀、system prompt、preset 和工具 schema 发送给当前模型服务商。只有校验通过的摘要和选中的工具调用摘录会写入主会话 checkpoint，调试落盘是例外，它保存完整子会话日志。
@@ -107,7 +107,7 @@ pnpm test
 - 调试落盘子会话会长期占用存储且不受列表管理；依赖完整日志，仅排障时临时开启。
 - 若父会话使用 agent-local 工具限制或不可重现的 composition，子会话无法保证完全一致的工具集与缓存复用。
 - 子会话不复制历史工具增删消息（`developer/message` 中的工具更新）；父会话期间发生过工具 schema 变更时，该段的缓存前缀复用会下降，但当前工具 schema 仍来自同一 host 注册表。
-- `engines.dsh` 接受兼容的 0.3 系列更新，但 preset 覆盖是随某个 DSH 版本生成的完整声明副本；DSH 新增/删除 preset 内条目时，本 bundle 不会自动合并，需要重新运行生成器并重启。生成前不会静默假装 preset 保持最新。
-- 默认覆盖列表保持原来的 `standard`、`ptc`、`cordis`；`chat`、`minimal` 已接入 selector，可在设置页按需开启。自定义 preset 只有在自己的 `compaction` 组包含本插件 router 时才会显示为可覆盖。
+- `engines.dsh` 接受兼容的 0.4 系列更新，但 preset 覆盖是随某个 DSH 版本生成的完整声明副本；DSH 新增/删除 preset 内条目时，本 bundle 不会自动合并，需要重新运行生成器并重启。生成前不会静默假装 preset 保持最新。
+- 默认覆盖列表为 `standard`、`ptc`、`cordis`；`chat`、`minimal` 已接入 selector，可在设置页按需开启。自定义 preset 只有在自己的 `compaction` 组包含本插件 router 时才会显示为可覆盖。
 - `/compact` 的可见性由模式和 `command-compact` 行决定；在选中异步后端的 preset 中，preset 组内的命令调用本插件，在未选中的 preset 中调用原生压缩后端。
 - 设置页依赖 Host 行的配置命名空间；Host 行被禁用或被兼容性检查跳过时，页面不会出现。

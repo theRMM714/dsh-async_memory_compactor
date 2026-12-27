@@ -40,6 +40,13 @@ function rangeOf(session, measurement, startIndex, endIndex, seedSurfaceSeqs, sy
 function balancedEdges(session, start, end) {
     return toolPairingBalancedBefore(session, start) && toolPairingBalancedAfter(session, end);
 }
+function balancedKeepStart(session, nodes, keepFromIndex) {
+    if (keepFromIndex >= nodes.length) {
+        const last = nodes.at(-1);
+        return last === undefined || toolPairingBalancedAfter(session, last.seq);
+    }
+    return toolPairingBalancedBefore(session, nodes[keepFromIndex].seq);
+}
 /**
  * Select the old prefix to compact while retaining the newest token budget.
  * Mirrors the compaction contract: the initial system head is excluded, both
@@ -53,18 +60,20 @@ export function selectRange(session, measurement, retainTokens, systemHead) {
     if (nodes.length === 0)
         return null;
     const firstIndex = systemHead ? 1 : 0;
-    let accumulated = 0;
     let keepFromIndex = nodes.length;
-    for (let index = nodes.length - 1; index >= 0; index -= 1) {
-        accumulated += nodes[index].tokens;
-        keepFromIndex = index;
-        if (accumulated >= retainTokens)
-            break;
+    if (retainTokens > 0) {
+        let accumulated = 0;
+        for (let index = nodes.length - 1; index >= firstIndex; index -= 1) {
+            accumulated += nodes[index].tokens;
+            keepFromIndex = index;
+            if (accumulated >= retainTokens)
+                break;
+        }
     }
     if (keepFromIndex <= firstIndex)
         return null;
     while (keepFromIndex > firstIndex) {
-        if (toolPairingBalancedBefore(session, nodes[keepFromIndex].seq))
+        if (balancedKeepStart(session, nodes, keepFromIndex))
             break;
         keepFromIndex -= 1;
     }

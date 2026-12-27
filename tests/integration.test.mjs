@@ -46,7 +46,7 @@ async function listFiles(root) {
   return files
 }
 
-test('manual compaction installs a checkpoint and preserves the retained tail', async () => {
+test('manual compaction replaces the full answered prefix with a checkpoint', async () => {
   const adapter = new ScriptedAdapter({
     models: BASE_MODELS,
     respond: options => hasChildInstruction(options)
@@ -60,18 +60,53 @@ test('manual compaction installs a checkpoint and preserves the retained tail', 
     await sendPrompt(main, content)
     await sendPrompt(main, content)
 
-    const surfaceBefore = main.session.surface.nodes.length
-    const tailSeq = main.session.surface.nodes.at(-1).seq
+    const surfaceBefore = [...main.session.surface.nodes]
     const rawBefore = main.session.snapshotEvents().length
     const result = await ctx.compaction.compactNow(main, new AbortController().signal)
 
     assert.notEqual(result, null)
-    assert.ok(main.session.surface.nodes.length < surfaceBefore)
-    assert.equal(main.session.surface.nodes.at(-1).seq, tailSeq)
+    const surfaceAfter = main.session.surface.nodes
+    assert.ok(surfaceAfter.length < surfaceBefore.length)
+    assert.deepEqual(surfaceAfter.slice(0, 1), surfaceBefore.slice(0, 1))
+    assert.equal(surfaceAfter.length, 2)
+    assert.equal(result.shadowedRange.start, surfaceBefore[1])
+    assert.equal(result.shadowedRange.end, surfaceBefore.at(-1))
+    const checkpointEvent = main.session.snapshotEvents().find(event => event.seq === surfaceAfter.at(-1))
+    assert.equal(checkpointEvent?.type, 'user/message')
+    assert.equal(checkpointEvent?.data?.source?.kind, 'compact-checkpoint')
     assert.ok(main.session.snapshotEvents().length > rawBefore)
     assert.equal(summaryCount(main.session), 1)
     assert.deepEqual(ctx.sessions.list().map(session => session.id), [main.session.id])
     assert.ok(checkpointOf(main.session))
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+test('a rejected memory submission is corrected through steering', async () => {
+  let childAttempts = 0
+  const adapter = new ScriptedAdapter({
+    models: BASE_MODELS,
+    respond: options => {
+      if (!hasChildInstruction(options)) return textChunks('main reply')
+      childAttempts += 1
+      return childAttempts === 1
+        ? textChunks('missing the required submission block')
+        : submissionChunks('corrected compaction summary')
+    },
+  })
+  const { ctx, harness } = await mountTestPlugin({ adapter })
+  try {
+    const main = await harness.create(SessionId('main-correction'), { provider: 'test', model: 'test' })
+    const content = 'E'.repeat(6000)
+    await sendPrompt(main, content)
+    await sendPrompt(main, content)
+    const result = await ctx.compaction.compactNow(main, new AbortController().signal)
+
+    assert.notEqual(result, null)
+    assert.equal(childAttempts, 2)
+    const checkpoint = checkpointOf(main.session)
+    assert.ok(textOf(checkpoint).includes('corrected compaction summary'))
   } finally {
     await ctx.fiber.dispose()
   }
@@ -110,6 +145,38 @@ test('background pressure compacts on a later pre-step', async () => {
     const summariesBefore = summaryCount(main.session)
     await sendPrompt(main, content)
     assert.ok(summaryCount(main.session) > summariesBefore)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+test('session stop releases a ready memory child through the session id list', async () => {
+  const adapter = new ScriptedAdapter({
+    models: BASE_MODELS,
+    respond: options => hasChildInstruction(options)
+      ? submissionChunks('ready summary before session stop')
+      : textChunks('main reply'),
+  })
+  const { ctx, harness } = await mountTestPlugin({
+    adapter,
+    config: { thresholdRatio: 0.02, headroomTokens: 0, retainRatio: 0.005 },
+  })
+  try {
+    const main = await harness.create(SessionId('main-stop'), { provider: 'test', model: 'test' })
+    const content = 'S'.repeat(6010)
+    await sendPrompt(main, content)
+    await sendPrompt(main, content)
+    await sendPrompt(main, content)
+    const child = ctx.agents.list().find(agent => agent.id !== main.id)
+    assert.ok(child)
+    const ready = await waitFor(() => (
+      child.status === 'idle' && lastAssistantText(child.session).includes('<memory_submission>')
+    ))
+    assert.ok(ready)
+
+    await ctx.parallel('workspace/session-stop', { sessionIds: [main.session.id] })
+    assert.equal(ctx.agents.get(child.id), undefined)
+    assert.deepEqual(ctx.agents.list().map(agent => agent.id), [main.id])
   } finally {
     await ctx.fiber.dispose()
   }

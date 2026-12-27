@@ -2,7 +2,7 @@
 
 本插件是 DSH bundle，包含 TypeScript Host 插件与设置界面 Client 插件。Host 部分接管会话压缩服务：当会话接近上下文阈值时，在后台启动一个隐藏的记忆子会话整理历史；结果就绪后，在主会话下一次 `agent/pre-step` 把旧的上下文前缀替换为插件拼装的 checkpoint。主会话在压缩期间继续运行；子会话与主会话共享模型、preset、system prompt 和工具 schema，但任务说明与提交协议以追加消息的方式注入，不注册新工具。Client 部分在 DSH 设置对话框中提供同一份 Host 配置的编辑页面。
 
-设计针对 DSH 0.3 系列的 Host 与 Client 公共 API（`engines.dsh: ^0.3.0-rc.3`，preset 覆盖以 `0.3.0-rc.3` 的 shipped 声明为基线），依赖 `ctx.compaction`、`ctx.agentPresets`（当 preset 注册表存在时）、`ctx.tokenMeter`、Session surface 与数据持久化、Agent 与工具管线，以及设置界面的 Settings service、slots、Client locale 与主题 tokens。
+设计针对 DSH 0.4 系列的 Host 与 Client 公共 API（`engines.dsh: ^0.4.0-rc.1`，preset 覆盖以 `0.4.0-rc.1` 的 shipped 声明为基线），依赖 `ctx.compaction`、`ctx.agentPresets`（当 preset 注册表存在时）、`ctx.tokenMeter`、Session surface 与数据持久化、Agent 与工具管线，以及设置界面的 Settings service、slots、Client locale 与主题 tokens。
 
 ## 目标与非目标
 
@@ -36,7 +36,7 @@
 
 ## 压缩归属与 preset 集成
 
-在 DSH 0.3 的 Web/桌面与 SDK preset profile 中，`compaction-basic` 和 `command-compact` 可以挂在每个 agent preset 的隔离 `compaction` 组里，而不是 Host 根层；Host 根的 `compaction-basic` 行在这些模式里可能本来就是禁用的。只禁用 Host 行并插入本插件，无法替换 agent 实际使用的 preset 压缩后端，`/compact` 也会继续调用该 preset 内的原生服务。
+在 DSH 0.4 的 Web/桌面与 SDK preset profile 中，`compaction-basic` 和 `command-compact` 可以挂在每个 agent preset 的隔离 `compaction` 组里，而不是 Host 根层；Host 根的 `compaction-basic` 行在这些模式里可能本来就是禁用的。只禁用 Host 行并插入本插件，无法替换 agent 实际使用的 preset 压缩后端，`/compact` 也会继续调用该 preset 内的原生服务。
 
 本 bundle 同时配置两层：
 
@@ -47,7 +47,7 @@
 
 `coveredPresets` 默认保留原来的 `standard`、`ptc`、`cordis`；`chat`、`minimal` 已接入 selector，可在设置页开启。Host 行监听自身的 `loader/volatile-update`，`coveredPresets` 变化时通过 `host-state` 发布给所有 selector。selector 串行卸载旧 provider、挂载新 provider，因此改动保存后对应 preset 立即切换后端，不重启插件；正在进行的旧任务随提供者卸载被取消或需要重试。Host 配置暂不可用时，selector 和 preset 内异步 provider 回退到默认覆盖与自身行默认值。
 
-`engines.dsh` 使用 `^0.3.0-rc.3`，以当前运行版本为下界，接受兼容的 0.3 系列更新，而不是精确锁定。preset 声明本身仍是静态副本：它们必须完整重述 shipped 插件列表才能替换组内服务，DSH 没有公开的 partial patch API。`scripts/generate-preset-overrides.mjs` 从指定 `@deepseek-ai/dsh-web-app` 的 shipped preset 文件重新生成这五行，并在 shipped 插件清单变化时使用；升级后若未重新生成，本 bundle 的覆盖仍会以旧声明为准。用户对 preset 的 profile 层编辑优先于本 bundle；编辑后若不保留 router，该 preset 不再可被覆盖。已有 agent 保留旧 preset revision，重启 DSH 后才用新组合。
+`engines.dsh` 使用 `^0.4.0-rc.1`，以当前运行版本为下界，接受兼容的 0.4 系列更新，而不是精确锁定。preset 声明本身仍是静态副本：它们必须完整重述 shipped 插件列表才能替换组内服务，DSH 没有公开的 partial patch API。`scripts/generate-preset-overrides.mjs` 从指定 `@deepseek-ai/dsh-web-app` 的 shipped preset 文件重新生成这五行，并在 shipped 插件清单变化时使用；升级后若未重新生成，本 bundle 的覆盖仍会以旧声明为准。用户对 preset 的 profile 层编辑优先于本 bundle；编辑后若不保留 router，该 preset 不再可被覆盖。已有 agent 保留旧 preset revision，重启 DSH 后才用新组合。
 
 ## 总体流程
 
@@ -189,7 +189,7 @@ DSH 的上下文压缩预览只读取 `compaction/summary` 事件的 `summary` b
 - 所有接入的 shipped preset 在同一隔离 `compaction` 组内使用 selector；选中的 preset 挂载本插件，未选中的 preset 挂载原生 `BasicCompactionEngine`，并继续保留该组的 `dsh-command-compact`；
 - 没有被 selector 接入的自定义 preset 仍由自身原生后端处理；Host 实例检测到 agent 的有效 compactor 来自 preset 时退让，避免与原生或 preset 内的本插件并存。
 
-在 Host 或选中异步后端的 preset 作用域内，`/compact` 直接调用本插件的 `compactNow()`，因此走同一套记忆子会话和拼装流程；未选中的 preset 仍调用原生后端。手动路径要求主会话 idle，使用 `turn: null` 的独立压缩事务，等待任务完成后返回 `CompactionResult`；失败映射到既有 `ManualCompactionError` 语义，已有压缩任务在进行中时返回 busy。该路径按 compaction 契约完成持久化 flush。
+在 Host 或选中异步后端的 preset 作用域内，`/compact` 直接调用本插件的 `compactNow()`，因此走同一套记忆子会话和拼装流程；未选中的 preset 仍调用原生后端。手动路径要求主会话 idle，使用 `turn: null` 的独立压缩事务，不保留尾部并替换工具配对平衡的完整可压缩前缀，等待任务完成后返回 `CompactionResult`；失败映射到既有 `ManualCompactionError` 语义，已有压缩任务在进行中时返回 busy。该路径按 compaction 契约完成持久化 flush。
 
 因为服务实现被替换，插件还必须承担 `CompactionEngine` 的其余契约：
 
@@ -260,15 +260,17 @@ DSH 的上下文压缩预览只读取 `compaction/summary` 事件的 `summary` b
 - 配置默认值、阈值公式、保留预算、互斥与非法策略拒绝、`coveredPresets` 的默认/去重/校验，以及 volatile schema 的默认值和实时字段读取；
 - 设置页草稿解析、字段校验、按比例/固定 token 模式切换、下层保留字段锁定、隐藏草稿比较、冲突修复、默认值草稿、覆盖集合比较与原子 mutation 构造；设置页预设列表模型对已接入、未接入和损坏预设的分类；
 - 提交协议解析、长单段摘要拒绝、可见工具调用解析、framing 与未知调用拒绝、上下文预览用的保留调用附录；
-- 手动 `compactNow()` 成功提交、保留尾部不变、子会话释放；
+- 手动 `compactNow()` 完整替换工具配对平衡的可压缩前缀、子会话释放，以及提交不合格时通过 steering 纠正；
 - 自动压力在后台启动子会话，并在后续 `agent/pre-step` 提交；
  - 后台任务进行期间新增的主会话内容在提交后仍位于旧保留尾部之后，不被摘要或丢弃；
-- context-overflow 恢复成 checkpoint 后重试成功；
+- `agent/request-finish` 的 context-overflow 恢复成 checkpoint 后重试成功；
 - 模型切换前按目标窗口同步压缩；
 - 选中工具调用及其结果进入 checkpoint；
 - 子会话真实工具调用被 guard 拒绝，以及调试落盘子会话保留；
 - preset-scoped selector 在选中时挂载异步 provider 并读取 Host 配置，在未选中时挂载原生 `BasicCompactionEngine`；通过 Loader 更新 volatile `coveredPresets` 时，在运行中的 preset revision 内实时替换 provider；Host 实例仍会退让；
-- bundle 清单仍将 `engines.dsh` 保持为 `^0.3.0-rc.3`，五个 shipped preset 的覆盖都包含 selector 且不再直接挂载 `compaction-basic`。
+- 子会话通过 preset 注册表加入父会话保留的精确 preset revision；
+- 多会话 `workspace/session-stop` 列出的父会话或子会话会释放对应的记忆子会话和任务；
+- bundle 清单仍将 `engines.dsh` 保持为 `^0.4.0-rc.1`，五个 shipped preset 的覆盖都包含 selector、不再直接挂载 `compaction-basic`，也不包含已移除的 workflow 行。
 
 验收时应确认：任何提交都不拆分工具调用/结果配对；保留尾部与期间新增事件不变；checkpoint 同时满足预算和严格缩小检查；子会话只能通过提交协议影响主会话；失败、取消、空闲、busy、溢出和模型切换错误映射符合 compaction 契约；恢复后不遗留后台子会话。设置界面需要在启用 bundle 后从设置对话框打开「异步记忆压缩」，检查页面与导航图标、字段校验、保存、放弃、恢复默认值、保留模式切换、只读/冲突提示，以及保存后运行中的 Host 和 preset 实例是否读取新值；同时核对「覆盖的预设」列出的真实预设名称/ID 与默认勾选、切换并保存后 `coveredPresets` 的持久化，以及未选中的预设是否回到原生压缩；同时检查明暗主题与窄窗口布局。实际 profile 中，预设覆盖与插件升级由于涉及 preset 子插件，可能需要重启 DSH；重启后应在新会话中验证选中预设的异步压缩与 `/compact`、未选中预设的原生行为，再报告生效。
 
@@ -282,8 +284,8 @@ DSH 的上下文压缩预览只读取 `compaction/summary` 事件的 `summary` b
 - 子会话完全复用的前提是父会话使用可重现的 preset、工具集和模型路线；自定义 agent-local composition 可能使缓存或工具集不一致。
 - 父会话发生过工具增删时，子会话不继承历史的工具更新消息，因此不保证该段的缓存前缀复用；工具 schema 本身仍来自同一 host 注册表。
 - context-overflow、模型切换或显式范围压缩是压缩引擎必须处理但无法等待后台任务的路径；这些路径可能同步阻塞，属于可用性回退，不属于自动压力的异步主路径。
-- `engines.dsh` 接受兼容的 0.3 系列更新，但 preset 覆盖仍是以 `0.3.0-rc.3` shipped 声明为基线的静态副本；DSH 增删 preset 内插件时应重新运行生成器并重启，否则新插件清单不会自动合并进生效的 preset。
-- 默认覆盖列表仍为 `standard`、`ptc`、`cordis`；`chat`、`minimal` 已接入，可在设置页开启。用户自定义 preset 只有在自己的 `compaction` 组保留本插件 router 时才会出现在可覆盖列表。
+- `engines.dsh` 接受兼容的 0.4 系列更新，但 preset 覆盖仍是以 `0.4.0-rc.1` shipped 声明为基线的静态副本；DSH 增删 preset 内插件时应重新运行生成器并重启，否则新插件清单不会自动合并进生效的 preset。
+- 默认覆盖列表为 `standard`、`ptc`、`cordis`；`chat`、`minimal` 已接入，可在设置页开启。用户自定义 preset 只有在自己的 `compaction` 组保留本插件 router 时才会出现在可覆盖列表。
 - 用户通过 Web 编辑器保存的 preset 配置位于 profile 层，会优先于本 bundle 的覆盖；如果该配置未保留本插件 router，那些 preset 会使用自己的压缩后端。
 - `/compact` 是否出现在命令界面由模式和 preset 决定；接入 selector 的 preset 组内保留了 `command-compact`，选中的预设调用本插件，未选中的预设调用原生后端。
 - 设置页依赖 Host 行处于激活状态、Settings 服务提供该配置命名空间，以及 Client 的 `remote.agentPresets` 列表/声明读取接口；预设列表读取失败时覆盖区域显示错误和重试。

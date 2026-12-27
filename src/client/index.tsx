@@ -972,7 +972,7 @@ interface ClientContext {
   remote: { agentPresets: AgentPresetRemote }
 }
 
-export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote.agentPresets']
+export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:agentPresets']
 
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(SETTINGS_NS)

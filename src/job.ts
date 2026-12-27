@@ -229,7 +229,14 @@ export class MemoryJob {
       const setup: AgentSetup = async (agentCtx) => {
         installModelSelection(agentCtx)
         if (presetId !== undefined) {
-          await presets!.mount(agentCtx, presetId)
+          if (this.deps.parentAgent !== undefined && presets!.composedPreset(this.deps.parentAgent.ctx) !== undefined) {
+            const bound = presets!.composeFrom(agentCtx, this.deps.parentAgent.ctx)
+            if (bound !== presetId) {
+              throw new Error('async-memory-compactor: the memory child could not join the parent preset revision')
+            }
+          } else {
+            await presets!.mount(agentCtx, presetId)
+          }
         }
         agentCtx.tools.guard(() =>
           'Memory compaction children cannot execute tools; submit the requested memory JSON in the final response.')
@@ -244,7 +251,6 @@ export class MemoryJob {
       // engine's own fiber.
       const rootCtx = this.deps.ctx[Context.root]
       const handle = await rootCtx.agents.createFromData(data, {
-        mode: 'create',
         agentOptions: this.agentOptions,
         setup,
         signal: this.abort.signal,
