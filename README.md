@@ -5,6 +5,7 @@ Asynchronous context compaction for DSH 0.4.x (`engines.dsh: ^0.4.0-rc.1`). A hi
 ## English summary
 
 - The bundle selects a compactor inside every shipped `standard`, `chat`, `ptc`, `minimal`, and `cordis` preset, and provides a host-level compactor for sessions without preset-owned compaction. The `coveredPresets` setting chooses which presets use the asynchronous backend; unselected presets keep the built-in compactor. `standard`, `ptc`, and `cordis` are covered by default.
+- Delegated subagent sessions use the compactor of the preset they run under; for a covered preset such as `ptc`, that includes asynchronous pressure compaction, overflow recovery, and model-switch compaction. Only `origin: 'side'` sessions, including the plugin's own hidden memory children, are excluded.
 - Triggers are the configured pressure threshold, context-window overflow, a model switch, and `/compact` when available. Each compaction adds one or more model requests on the inherited route and sends the copied conversation prefix, system prompt, preset, and tool schemas to that provider, adding token cost.
 - Only a validated summary plus selected tool-call excerpts enter the main checkpoint. Child sessions cannot execute tools. `debugPersistFork` persists the full inherited child log; debug children are hidden from lists and have no delete affordance in DSH.
 - Configure the host row `async-memory-compactor` in the profile patch; preset-scoped instances read the same settings. Remove the whole bundle, not just the host row, to restore the shipped compactor.
@@ -60,13 +61,14 @@ pnpm build
 pnpm test
 ```
 
-`pnpm build` 同时构建 TypeScript Host/router 与设置页 Client bundle（`dist/client.js`）；`pnpm typecheck` 检查 Host 与 Client。`pnpm test` 还覆盖 preset selector 的异步/原生切换（含 volatile 配置变更后实时替换提供者）、覆盖预设列表模型、提交协议、内存模式、后台压缩、溢出恢复、模型切换、保留工具调用、子会话 guard、调试落盘、会话停止清理和 preset-scoped（真实 group isolation）压缩。构建后在 DSH 的**插件**页添加本目录作为本地 bundle，并启用整个 bundle。安装与构建依赖只用于开发，宿主侧插件没有运行时 npm 依赖。
+`pnpm build` 同时构建 TypeScript Host/router 与设置页 Client bundle（`dist/client.js`）；`pnpm typecheck` 检查 Host 与 Client。`pnpm test` 还覆盖 preset selector 的异步/原生切换（含 volatile 配置变更后实时替换提供者）、覆盖预设列表模型、提交协议、内存模式、后台压缩、溢出恢复、模型切换、保留工具调用、子会话 guard、调试落盘、会话停止清理和 preset-scoped（真实 group isolation）压缩，包括 `origin: 'subagent'` 的子代理在已覆盖 preset 下触发异步压缩。构建后在 DSH 的**插件**页添加本目录作为本地 bundle，并启用整个 bundle。安装与构建依赖只用于开发，宿主侧插件没有运行时 npm 依赖。
 
 ## 行为与时序
 
 - 达到阈值时，从主会话当前 surface 复制可压缩前缀，启动隐藏记忆子会话；主会话继续运行。
 - 子会话继承主会话的 preset、system prompt、工具集和最近一次已路由的模型；通过一条追加的用户消息接收提交协议和预算。子会话由根上下文持有，但 preset revision 仍保留用于提示与缓存一致性。
 - 子会话的真实工具调用由 `guard` 拒绝，只能按协议在最终回复中提交摘要和要保留的工具调用。`turn-stopping` 负责校验、预算与 steering 纠正。
+- 本插件的自动触发不处理 `origin: 'side'` 的会话（包括本插件创建的记忆子会话）；通过 DSH `subagent` 服务启动的子代理（`origin: 'subagent'`，例如议题模式的执行者）按其自身 preset 的压缩后端处理。执行者预设为已覆盖的 `ptc` 时，这些子代理的自动压力压缩、溢出恢复和模型切换前压缩也使用异步后端。
 - 摘要要求使用 Markdown 分节、短段落和列表；超过 600 字符且没有任何换行的单段摘要会被拒绝并进入纠正流程。DSH 的压缩预览读取 `compaction/summary.summary`，所以它同时包含一个 `## Retained tool calls` 附录（没有保留项时显示 `None.`），用于在上下文预览里核对该会话实际保留了哪些工具调用。
 - 自动压缩结果就绪后，在下一次 `agent/pre-step` 的旧前缀上提交；尚未就绪时主会话继续使用旧上下文。因此不保证压缩在下一次模型调用前一定完成。
 - `/compact`（在命令行可用时）走同一条子会话路径，需要 agent 空闲并等待结果；它在工具配对平衡的范围内替换完整可压缩前缀，已有进行中的压缩任务时返回 busy。

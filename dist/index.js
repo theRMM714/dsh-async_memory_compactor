@@ -191,9 +191,11 @@ export default class AsyncMemoryCompactor extends CompactionEngine {
         return resolveConfig(readConfigSource(source));
     }
     isEligible(session) {
+        // Memory children are side sessions. Delegated subagents keep the compaction
+        // backend of their own preset and must not be skipped by their origin.
         if (this.jobsByChild.has(session.id))
             return false;
-        return session.header.origin !== 'side' && session.header.origin !== 'subagent';
+        return session.header.origin !== 'side';
     }
     /**
      * Preset-scoped compaction groups own their own backend on the agent plane.

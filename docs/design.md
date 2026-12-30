@@ -45,6 +45,8 @@
 - selector 的静态 `presetId` 标明所在预设。它自己不实现 `CompactionEngine`，而是根据 Host 的 `coveredPresets` 选择并串行挂载一个 provider：选中时挂载 `AsyncMemoryCompactor`，未选中时挂载原生 `BasicCompactionEngine`（原生自动策略继续生效）。同一 realm 同时只有一个 provider，`command-compact` 和自动监听使用当前 provider；
 - Host 实例与 preset provider 都监听 agent 事件。Host 实例先通过 preset 注册表解析 agent 的有效 `compaction` 服务，再与自身服务代理上的 owner marker 比较；两者不同时 Host 实例退让，避免双重自动压缩。
 
+通过 DSH `subagent` 服务启动的子代理（`origin: 'subagent'`，例如议题模式的执行者）不是本插件的记忆子会话。它们保留自身 preset 的压缩后端；执行者预设被本插件覆盖时，该 preset 的异步 provider 照常处理自动压力、溢出恢复与模型切换检查。自动触发只排除 `origin: 'side'` 的会话（包括本插件创建的记忆子会话）以及正在被本插件作为记忆子会话跟踪的会话。
+
 `coveredPresets` 默认保留原来的 `standard`、`ptc`、`cordis`；`chat`、`minimal` 已接入 selector，可在设置页开启。Host 行监听自身的 `loader/volatile-update`，`coveredPresets` 变化时通过 `host-state` 发布给所有 selector。selector 串行卸载旧 provider、挂载新 provider，因此改动保存后对应 preset 立即切换后端，不重启插件；正在进行的旧任务随提供者卸载被取消或需要重试。Host 配置暂不可用时，selector 和 preset 内异步 provider 回退到默认覆盖与自身行默认值。
 
 `engines.dsh` 使用 `^0.4.0-rc.1`，以当前运行版本为下界，接受兼容的 0.4 系列更新，而不是精确锁定。preset 声明本身仍是静态副本：它们必须完整重述 shipped 插件列表才能替换组内服务，DSH 没有公开的 partial patch API。`scripts/generate-preset-overrides.mjs` 从指定 `@deepseek-ai/dsh-web-app` 的 shipped preset 文件重新生成这五行，并在 shipped 插件清单变化时使用；升级后若未重新生成，本 bundle 的覆盖仍会以旧声明为准。用户对 preset 的 profile 层编辑优先于本 bundle；编辑后若不保留 router，该 preset 不再可被覆盖。已有 agent 保留旧 preset revision，重启 DSH 后才用新组合。
@@ -268,6 +270,7 @@ DSH 的上下文压缩预览只读取 `compaction/summary` 事件的 `summary` b
 - 选中工具调用及其结果进入 checkpoint；
 - 子会话真实工具调用被 guard 拒绝，以及调试落盘子会话保留；
 - preset-scoped selector 在选中时挂载异步 provider 并读取 Host 配置，在未选中时挂载原生 `BasicCompactionEngine`；通过 Loader 更新 volatile `coveredPresets` 时，在运行中的 preset revision 内实时替换 provider；Host 实例仍会退让；
+- `origin: 'subagent'` 的子代理在已覆盖 preset 下使用其 preset 的异步 provider，达到阈值后启动记忆子会话并在后续 pre-step 提交检查点；
 - 子会话通过 preset 注册表加入父会话保留的精确 preset revision；
 - 多会话 `workspace/session-stop` 列出的父会话或子会话会释放对应的记忆子会话和任务；
 - bundle 清单仍将 `engines.dsh` 保持为 `^0.4.0-rc.1`，五个 shipped preset 的覆盖都包含 selector、不再直接挂载 `compaction-basic`，也不包含已移除的 workflow 行。
