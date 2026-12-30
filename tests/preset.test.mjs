@@ -88,6 +88,90 @@ test('a preset-scoped compactor handles its agents while the host instance steps
   }
 })
 
+test('a subagent-origin session under a covered preset runs async compaction', async () => {
+  const adapter = new ScriptedAdapter({
+    models: [{ id: 'test', name: 'Test', contextWindow: 100000 }],
+    respond: options => hasChildInstruction(options)
+      ? submissionChunks('subagent compaction summary')
+      : textChunks('subagent reply'),
+  })
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx)
+  ctx.baseUrl = pathToFileURL(path.resolve('.') + path.sep).href
+  await ctx.plugin(Loader, { baseUrl: ctx.baseUrl })
+  await ctx.plugin(TokenMeter)
+  ctx.llm.registerAdapter(['test'], adapter)
+  const harness = await mountAgentLoopTestHarness(ctx)
+  await ctx.plugin(AgentPresetRegistry)
+  await ctx.plugin(AsyncMemoryCompactor, {
+    thresholdRatio: 0.02,
+    headroomTokens: 0,
+    retainRatio: 0.005,
+    coveredPresets: ['test-preset'],
+  })
+  await ctx.plugin(AgentPreset, {
+    id: 'test-preset',
+    name: 'Test preset',
+    order: 10,
+    plugins: [
+      {
+        id: 'compaction',
+        name: '@deepseek-ai/cordis-plugin-group',
+        group: true,
+        isolate: { compaction: true },
+        config: [
+          {
+            id: 'async-memory-compactor',
+            name: 'dsh-async-memory-compactor/router',
+            config: { presetId: 'test-preset' },
+          },
+        ],
+      },
+    ],
+  })
+  let subagentHandle
+  try {
+    const main = await harness.create(SessionId('main-subagent-parent'), { provider: 'test', model: 'test' })
+    subagentHandle = await ctx.agents.create({
+      sessionId: SessionId('subagent-under-preset'),
+      meta: { origin: 'subagent', parentSession: main.session.id, agentPreset: 'test-preset' },
+      agentOptions: { provider: 'test', model: 'test' },
+      setup: async (agentCtx) => {
+        await ctx.agentPresets.mount(agentCtx, 'test-preset')
+      },
+    })
+    const subagent = subagentHandle.agent
+    assert.equal(subagent.session.header.origin, 'subagent')
+    assert.ok(ctx.agentPresets.serviceFor(subagent, 'compaction')?.compactorOwner)
+
+    const content = 'K'.repeat(6010)
+    await sendPrompt(subagent, content)
+    await sendPrompt(subagent, content)
+    await sendPrompt(subagent, content)
+
+    const memoryChildren = ctx.agents.list()
+      .filter(agent => agent.id !== main.id && agent.id !== subagent.id)
+    assert.equal(memoryChildren.length, 1)
+    assert.equal(memoryChildren[0].session.header.origin, 'side')
+    const ready = await waitFor(() => {
+      const child = ctx.agents.list().find(agent => agent.id !== main.id && agent.id !== subagent.id)
+      return child?.status === 'idle'
+        && lastAssistantText(child.session).includes('<memory_submission>')
+    })
+    assert.ok(ready)
+
+    const summariesBefore = subagent.session.snapshotEvents()
+      .filter(event => event.type === 'compaction/summary').length
+    await sendPrompt(subagent, content)
+    const summariesAfter = subagent.session.snapshotEvents()
+      .filter(event => event.type === 'compaction/summary').length
+    assert.ok(summariesAfter > summariesBefore)
+  } finally {
+    await subagentHandle?.dispose().catch(() => {})
+    await ctx.fiber.dispose()
+  }
+})
+
 test('an uncovered preset keeps the native compaction backend', async () => {
   const adapter = new ScriptedAdapter({
     models: [{ id: 'test', name: 'Test', contextWindow: 100000 }],

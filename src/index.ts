@@ -237,8 +237,10 @@ export default class AsyncMemoryCompactor extends CompactionEngine {
   }
 
   private isEligible(session: Session): boolean {
+    // Memory children are side sessions. Delegated subagents keep the compaction
+    // backend of their own preset and must not be skipped by their origin.
     if (this.jobsByChild.has(session.id)) return false
-    return session.header.origin !== 'side' && session.header.origin !== 'subagent'
+    return session.header.origin !== 'side'
   }
 
   /**
