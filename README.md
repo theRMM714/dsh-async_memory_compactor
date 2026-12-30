@@ -53,6 +53,12 @@ https://github.com/theRMM714/dsh-async_memory_compactor
 
 启用整个 bundle，并按插件管理器的提示重启 DSH。仓库已提交构建好的 `dist/`，从 GitHub 安装不需要在本机执行构建，也不需要批准 `prepare` 构建脚本。
 
+### 从 Release 压缩包安装
+
+1. 在 GitHub 的 Releases 页面下载对应版本的 `dsh-async-memory-compactor-<version>.tgz`。
+2. 在 DSH 的**插件**页选择**添加插件**，在安装对话框的包名输入框填入该压缩包或它的绝对路径，按提示确认安装。
+3. 启用整个 bundle，并按插件管理器的提示重启 DSH。
+
 ### 从源码开发
 
 ```sh

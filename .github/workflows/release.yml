@@ -1,0 +1,240 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 版本递增类型
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: 发布新版本
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: 确认从 main 触发
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::发布工作流只允许从 main 分支触发，当前 ref 为 ${REF}。"
+            exit 1
+          fi
+
+      - name: 检出 main 的完整历史与标签
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: 计算目标版本
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs';
+
+          const bump = process.env.BUMP;
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(pkg.version);
+          if (!match) {
+            console.error(`package.json 的版本 ${JSON.stringify(pkg.version)} 不是 x.y.z 形式，无法递增。`);
+            process.exit(1);
+          }
+
+          let [major, minor, patch] = match.slice(1).map(Number);
+          if (bump === 'major') {
+            major += 1;
+            minor = 0;
+            patch = 0;
+          } else if (bump === 'minor') {
+            minor += 1;
+            patch = 0;
+          } else if (bump === 'patch') {
+            patch += 1;
+          } else {
+            console.error(`不支持的 bump 输入：${JSON.stringify(bump)}（应为 patch、minor 或 major）。`);
+            process.exit(1);
+          }
+
+          const next = `${major}.${minor}.${patch}`;
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${next}\n`);
+          console.log(`当前版本 ${pkg.version}，bump=${bump}，目标版本 ${next}。`);
+          NODE
+
+      - name: 校验 tag 并递增 package.json
+        env:
+          NEXT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${NEXT_VERSION}"
+          git fetch --tags --force origin
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::标签 ${TAG} 已存在于本地，中止发布且不递增版本。"
+            exit 1
+          fi
+          REMOTE_TAG="$(git ls-remote --tags origin "refs/tags/${TAG}")"
+          if [ -n "${REMOTE_TAG}" ]; then
+            echo "::error::标签 ${TAG} 已存在于远程，中止发布且不递增版本。"
+            exit 1
+          fi
+
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+
+          const toTriple = (value) => {
+            const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value));
+            return match ? match.slice(1).map(Number) : null;
+          };
+
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          const currentVersion = pkg.version;
+          const current = toTriple(currentVersion);
+          const next = toTriple(process.env.NEXT_VERSION);
+          if (!current || !next) {
+            console.error(`版本号必须是 x.y.z 形式：当前 ${JSON.stringify(currentVersion)}，目标 ${JSON.stringify(process.env.NEXT_VERSION)}。`);
+            process.exit(1);
+          }
+          const isNewer = next[0] > current[0]
+            || (next[0] === current[0] && next[1] > current[1])
+            || (next[0] === current[0] && next[1] === current[1] && next[2] > current[2]);
+          if (!isNewer) {
+            console.error(`目标版本 ${process.env.NEXT_VERSION} 未高于当前版本 ${currentVersion}，中止发布。`);
+            process.exit(1);
+          }
+          pkg.version = process.env.NEXT_VERSION;
+          writeFileSync('package.json', `${JSON.stringify(pkg, null, 2)}\n`);
+          console.log(`版本已递增：${currentVersion} -> ${process.env.NEXT_VERSION}。`);
+          NODE
+
+          if git diff --quiet -- package.json; then
+            echo "::error::package.json 没有版本变化，中止发布。"
+            exit 1
+          fi
+          CHANGED="$(git status --porcelain)"
+          if [ "${CHANGED}" != " M package.json" ]; then
+            echo "::error::递增版本后应当只有 package.json 发生变化，实际为："
+            echo "${CHANGED}"
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json
+          git commit -m "chore(release): ${TAG}"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          echo "已提交版本 ${TAG} 并创建 annotated tag。"
+
+      - name: 准备 pnpm
+        run: |
+          set -euo pipefail
+          npm install --global pnpm@12.31.0 --no-audit --no-fund
+          pnpm --version
+
+      - name: 安装依赖并构建
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm build
+          for file in dist/index.js dist/router.js dist/client.js; do
+            if [ ! -f "${file}" ]; then
+              echo "::error::缺少构建产物 ${file}。"
+              exit 1
+            fi
+          done
+          if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "::error::构建修改了已跟踪文件，发布提交与构建产物不一致："
+            git status --porcelain --untracked-files=no
+            exit 1
+          fi
+
+      - name: 打包发布资产
+        env:
+          NEXT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          PACKAGE_NAME="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; console.log(JSON.parse(readFileSync('package.json', 'utf8')).name);")"
+          if [ -z "${PACKAGE_NAME}" ]; then
+            echo "::error::package.json 缺少包名。"
+            exit 1
+          fi
+          ASSET="${PACKAGE_NAME}-${NEXT_VERSION}.tgz"
+          PACK_OUTPUT="$(npm pack --ignore-scripts)"
+          echo "${PACK_OUTPUT}"
+          if [ ! -f "${ASSET}" ]; then
+            echo "::error::npm pack 未生成预期资产 ${ASSET}。"
+            exit 1
+          fi
+
+      - name: 推送版本提交与 tag
+        env:
+          NEXT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${NEXT_VERSION}"
+          git push --atomic origin "HEAD:refs/heads/main" "refs/tags/${TAG}"
+
+      - name: 创建 GitHub Release
+        env:
+          NEXT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${NEXT_VERSION}"
+          PACKAGE_NAME="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; console.log(JSON.parse(readFileSync('package.json', 'utf8')).name);")"
+          ASSET="${PACKAGE_NAME}-${NEXT_VERSION}.tgz"
+          if [ ! -f "${ASSET}" ]; then
+            echo "::error::找不到发布资产 ${ASSET}，中止创建 Release。"
+            exit 1
+          fi
+          DSH_RANGE="$(node --input-type=module -e "import { readFileSync } from 'node:fs'; const pkg = JSON.parse(readFileSync('package.json', 'utf8')); const range = pkg.engines && pkg.engines.dsh; if (typeof range !== 'string' || range.trim() === '') { console.error('package.json 缺少 engines.dsh，无法生成支持版本说明。'); process.exit(1); } console.log(range);")"
+          NOTES="$(cat <<EOF
+          dsh-async-memory-compactor 是 DeepSeek Harness 的异步上下文压缩插件：主会话继续运行时，由隐藏的记忆子会话汇总较早历史，并在下一次模型调用边界安装检查点。
+
+          ## 支持版本
+
+          - DSH：\`${DSH_RANGE}\`
+          - 平台：Windows、macOS、Linux
+
+          ## 安装方式
+
+          ### 从 GitHub 安装（推荐）
+
+          1. 打开 DSH 的 **插件** 页，点击 **添加插件**。
+          2. 在安装对话框的包名输入框填入 \`https://github.com/theRMM714/dsh-async_memory_compactor\`，按提示确认安装。
+          3. 启用整个 bundle；按插件管理器提示重启 DSH。
+
+          ### 从本 Release 的压缩包安装
+
+          1. 下载本 Release 的资产 \`dsh-async-memory-compactor-${NEXT_VERSION}.tgz\`。
+          2. 打开 DSH 的 **插件** 页，点击 **添加插件**，在安装对话框的包名输入框填入该压缩包（或它的绝对路径），按提示确认安装。
+          3. 启用整个 bundle；按插件管理器提示重启 DSH。
+
+          ## 更新内容
+          EOF
+          )"
+          gh release create "${TAG}" "${ASSET}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "${TAG}" \
+            --notes "${NOTES}" \
+            --generate-notes
