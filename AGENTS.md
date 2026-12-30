@@ -45,6 +45,7 @@
 - 任务分支从最新 `main` 切；分支名用 `task/<简述>`，`<简述>` 只用 ASCII 小写字母、数字与 `-`（提交信息仍用中文）；合并后删除。
 - 提交前检查 `.gitignore`，用 `git status` 确认没有意外跟踪文件或无关修改；不覆盖、删除或提交用户已有且不属于本次范围的修改。
 - agent不自行合并。
+- 手动发布流程见 [docs/release.md](docs/release.md)；发布由维护者在 GitHub Actions 手动触发，agent 不自行发布。
 
 ### 推荐格式
 
